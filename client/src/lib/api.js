@@ -59,8 +59,13 @@ function authHeaders(cookieOnly) {
 // building a test, and marking a submitted test (theory answers marked by
 // the LLM can take a few minutes; if the wait runs out, the results page
 // carries on waiting for the marks).
+// An upload of a long document on the free hosting plan (about 0.1 CPU) can
+// take minutes: every subtopic is saved and linked before the server answers.
+// 300 s stays inside the server's own request limit (REQUEST_TIMEOUT_SECONDS,
+// 330 s by default), so the server never drops a request the browser is
+// still waiting for.
 const WAIT_MS = 45_000;
-export const LONG_WAIT_MS = { upload: 120_000, build: 150_000, submit: 300_000 };
+export const LONG_WAIT_MS = { upload: 300_000, build: 150_000, submit: 300_000 };
 
 async function request(path, { method = "GET", body, isForm = false, cookieOnly = false, quiet = false, timeoutMs = WAIT_MS } = {}) {
   const headers = authHeaders(cookieOnly);

@@ -2482,13 +2482,19 @@ export async function buildConceptsForNotes(targets, subjectNotes = targets) {
   const corpus = [...subjectNotes];
   for (const t of targets) if (!corpus.some((n) => String(n._id) === String(t._id))) corpus.push(t);
   const studies = new Map();
-  for (const n of corpus) studies.set(n, await studyFor(n, { corpus, embedder: null }));
+  // pause between notes so the server keeps answering other requests - its
+  // health check above all - while a long upload's records are built (see breathe)
+  for (const n of corpus) {
+    studies.set(n, await studyFor(n, { corpus, embedder: null }));
+    await breathe();
+  }
   for (const n of corpus) annotateWorthiness(n, studies.get(n));
   const relations = buildRelations(corpus, studies);
   const out = new Map();
   for (const t of targets) {
     const self = corpus.find((n) => String(n._id) === String(t._id)) || t;
     out.set(String(t._id), compactConcepts(conceptsOfNote(self, studies.get(self), relations)));
+    await breathe();
   }
   return out;
 }
