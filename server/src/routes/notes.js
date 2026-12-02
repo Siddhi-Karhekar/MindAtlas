@@ -215,11 +215,11 @@ router.post("/:id/notes", uploadSingle("file", uploadMaxMb), once(), async (req,
       ocrConfidence,
       content: normalizeContent(blocks, { title: title.trim() }),
     });
-    await storeConcepts([note], [...existingNotes, note], subject);
     const edges = await updateGraphForNote(note, ownerNotes);
     markActivity(req.user.id, "note").catch(() => {});
     res.status(201).json({ note: publicNote(note), children: [], ...countLinks(edges) });
-    return suggestTermsAfterUpload([note], existingNotes, subject);
+    // concept records after the answer (buildConceptsLater), then AI key terms
+    return buildConceptsLater([note], subject).then(() => suggestTermsAfterUpload([note], existingNotes, subject));
   }
 
   // Parent: keeps the whole text for reading, and document-level keywords for
@@ -277,7 +277,6 @@ router.post("/:id/notes", uploadSingle("file", uploadMaxMb), once(), async (req,
     children.push(child);
   }
   await setChildCount(parent._id, children.length);
-  await storeConcepts(children, [...existingNotes, ...children], subject);
 
   markActivity(req.user.id, "note").catch(() => {});
   res.status(201).json({
@@ -285,8 +284,33 @@ router.post("/:id/notes", uploadSingle("file", uploadMaxMb), once(), async (req,
     children: children.map(publicNote),
     ...countLinks(allEdges),
   });
-  suggestTermsAfterUpload(children, existingNotes, subject);
+  // concept records after the answer (buildConceptsLater), then AI key terms
+  buildConceptsLater(children, subject).then(() => suggestTermsAfterUpload(children, existingNotes, subject));
 });
+
+// Concept records for new notes are built AFTER the upload has answered.
+// Building them for every subtopic of a long document is the slowest part of
+// an upload (about 20 s for 21 subtopics on the free plan's ~0.1 CPU), and
+// doing it inside the request pushed large uploads past the browser's wait.
+// Nothing depends on them being ready at once: a test build rebuilds the
+// records of the notes it uses (testEngine.generateQuestions), and
+// GET /notes/:id/concepts builds missing ones (routes/noteItems.js).
+// Builds run one at a time, so two uploads in quick succession never compete
+// for the CPU and memory of a small server; each reads the subject afresh,
+// so it sees every note saved before it started.
+let conceptQueue = Promise.resolve();
+function buildConceptsLater(targets, subject) {
+  const ids = new Set(targets.map((t) => String(t._id)));
+  const run = conceptQueue
+    .catch(() => {})
+    .then(async () => {
+      const fresh = (await findNotesBySubject(subject._id)).filter((n) => !isSplitParent(n));
+      await storeConcepts(fresh.filter((n) => ids.has(String(n._id))), fresh, subject);
+    })
+    .catch((err) => console.warn("[concepts] background build failed:", err?.message || err));
+  conceptQueue = run;
+  return run;
+}
 
 // After the response: ask the AI for the new notes' key terms (one request for
 // all of an upload's subtopics; services/aiKeyTerms.js), then rebuild their
